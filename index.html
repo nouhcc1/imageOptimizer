@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Image Optimizer API</title>
+  <style>
+    :root {
+      --primary: #3b82f6;
+      --bg: #f8fafc;
+      --text: #0f172a;
+      --border: #e2e8f0;
+    }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      line-height: 1.6;
+      color: var(--text);
+      background-color: var(--bg);
+      max-width: 800px;
+      margin: 0 auto;
+      padding: 2rem;
+    }
+    header {
+      text-align: center;
+      margin-bottom: 3rem;
+    }
+    h1 { margin-bottom: 0.5rem; }
+    .code-block {
+      background: #1e293b;
+      color: #f8fafc;
+      padding: 1rem;
+      border-radius: 8px;
+      font-family: monospace;
+      overflow-x: auto;
+      margin-bottom: 2rem;
+    }
+    .highlight { color: #60a5fa; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 2rem;
+      background: white;
+      border-radius: 8px;
+      overflow: hidden;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    }
+    th, td {
+      padding: 1rem;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+    th { background: #f1f5f9; font-weight: 600; }
+    .playground {
+      background: white;
+      padding: 2rem;
+      border-radius: 8px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    }
+    .form-group {
+      margin-bottom: 1rem;
+      display: flex;
+      flex-direction: column;
+    }
+    label { font-weight: 600; margin-bottom: 0.5rem; font-size: 0.9rem; }
+    input, select {
+      padding: 0.5rem;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      font-size: 1rem;
+    }
+    .url-output {
+      margin-top: 1.5rem;
+      padding: 1rem;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      border-radius: 4px;
+      word-break: break-all;
+    }
+    .url-output a {
+      color: var(--primary);
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .url-output a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>⚡ Image Optimizer API</h1>
+    <p>On-the-fly resizing, formatting, and edge-caching via Cloudflare R2.</p>
+  </header>
+
+  <main>
+    <h2>How to Use</h2>
+    <p>Simply append your public image URL to our endpoint, followed by any optional parameters.</p>
+    
+    <div class="code-block">
+      GET /img/<span class="highlight">[YOUR_IMAGE_URL]</span>?width=400&format=webp
+    </div>
+
+    <h2>Available Parameters</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Parameter</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>width</code></td>
+          <td>Resize the image to a specific width (pixels).</td>
+          <td><em>Original</em></td>
+        </tr>
+        <tr>
+          <td><code>height</code></td>
+          <td>Resize the image to a specific height (pixels).</td>
+          <td><em>Original</em></td>
+        </tr>
+        <tr>
+          <td><code>format</code></td>
+          <td>Output format (<code>avif</code>, <code>webp</code>, <code>jpeg</code>, <code>png</code>).</td>
+          <td><code>avif</code></td>
+        </tr>
+        <tr>
+          <td><code>filter</code></td>
+          <td>Apply a visual effect (<code>grayscale</code>, <code>blur</code>).</td>
+          <td><code>none</code></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="playground">
+      <h2>URL Builder (Live Demo)</h2>
+      <p>Test the API right now. Enter an image URL and configure your parameters.</p>
+      
+      <div class="form-group">
+        <label>Original Image URL</label>
+        <input type="url" id="imgUrl" value="https://upload.wikimedia.org/wikipedia/commons/a/a3/Eq_it-na_pizza-margherita_sep2005_sml.jpg">
+      </div>
+      
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+        <div class="form-group">
+          <label>Width</label>
+          <input type="number" id="width" placeholder="e.g. 400">
+        </div>
+        <div class="form-group">
+          <label>Height</label>
+          <input type="number" id="height" placeholder="e.g. 400">
+        </div>
+        <div class="form-group">
+          <label>Format</label>
+          <select id="format">
+            <option value="">Default (avif)</option>
+            <option value="webp">WebP</option>
+            <option value="jpeg">JPEG</option>
+            <option value="png">PNG</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Filter</label>
+          <select id="filter">
+            <option value="">None</option>
+            <option value="grayscale">Grayscale</option>
+            <option value="blur">Blur</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="url-output">
+        <strong>Generated URL:</strong><br>
+        <a id="resultLink" href="#" target="_blank">Loading...</a>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    function updateUrl() {
+      const baseUrl = window.location.origin + '/img/';
+      const imgUrl = document.getElementById('imgUrl').value;
+      const width = document.getElementById('width').value;
+      const height = document.getElementById('height').value;
+      const format = document.getElementById('format').value;
+      const filter = document.getElementById('filter').value;
+
+      if (!imgUrl) return;
+
+      let finalUrl = baseUrl + imgUrl;
+      const params = new URLSearchParams();
+
+      if (width) params.append('width', width);
+      if (height) params.append('height', height);
+      if (format) params.append('format', format);
+      if (filter) params.append('filter', filter);
+
+      const queryString = params.toString();
+      if (queryString) {
+        finalUrl += '?' + queryString;
+      }
+
+      const linkEl = document.getElementById('resultLink');
+      linkEl.href = finalUrl;
+      linkEl.textContent = finalUrl;
+    }
+
+    // Listen for changes on all inputs
+    document.querySelectorAll('input, select').forEach(el => {
+      el.addEventListener('input', updateUrl);
+    });
+
+    // Run once on load
+    updateUrl();
+  </script>
+</body>
+</html>
