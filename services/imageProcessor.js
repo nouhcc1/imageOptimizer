@@ -1,5 +1,5 @@
 const sharp = require('sharp');
-const { removeBackground } = require('@imgly/background-removal');
+const { removeBackground } = require('@imgly/background-removal-node');
 const path = require('path');
 const fs = require('fs').promises;
 const os = require('os'); 
@@ -23,7 +23,7 @@ const executeBackgroundRemoval = async (imageBuffer) => {
     await fs.writeFile(tempFilePath, imageBuffer);
 
     // 2. Set up the local models path using our safe string builder
-    const modelDir = path.resolve(process.cwd(), 'node_modules/@imgly/background-removal/dist/');
+    const modelDir = path.resolve(process.cwd(), 'node_modules/@imgly/background-removal-node/dist/');
     const safePublicPath = toFileUrl(modelDir) + '/'; 
 
     const config = {

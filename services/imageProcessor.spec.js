@@ -1,6 +1,6 @@
 const fs = require('fs').promises;
 const os = require('os');
-const { removeBackground } = require('@imgly/background-removal');
+const { removeBackground } = require('@imgly/background-removal-node');
 const sharp = require('sharp');
 const { applyTransformations } = require('./imageProcessor'); 
 
@@ -21,7 +21,7 @@ jest.mock('os', () => ({
 }));
 
 // Mock @imgly AI tool. It expects a Blob-like object to be returned with an arrayBuffer() method
-jest.mock('@imgly/background-removal', () => ({
+jest.mock('@imgly/background-removal-node', () => ({
   removeBackground: jest.fn().mockResolvedValue({
     arrayBuffer: jest.fn().mockResolvedValue(new ArrayBuffer(8)) 
   })
