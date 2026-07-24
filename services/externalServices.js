@@ -1,10 +1,22 @@
 const fs = require('fs').promises;
 const path = require('path');
 const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
-//const sharp = require('sharp');
+const { createClient } = require('redis');
 const config = require('../config');
 
+// --- INITIALIZE REDIS CLIENT ---
+const redisClient = createClient({
+  // Format: redis://username:password@host:port
+  url: config.redis.REDIS_URL 
+});
 
+redisClient.on('error', (err) => console.error('Redis Client Error', err));
+
+// Connect the client immediately upon file load
+redisClient.connect().catch(err => console.error('Failed to connect to Redis:', err));
+
+
+// --- INITIALIZE S3 CLIENT ---
 const s3Client = new S3Client({
   region: 'auto',
   endpoint: `https://${config.cloudflare.CF_ACCOUNT_ID}.r2.cloudflarestorage.com`,
@@ -17,7 +29,6 @@ const s3Client = new S3Client({
 // --- STORAGE SERVICES ---
 
 const saveToLocal = async (buffer, fileName) => {
-
   const uploadDir = path.join(__dirname, '../public/uploads');
   const filePath = path.join(uploadDir, fileName);
   
@@ -46,19 +57,6 @@ const generateImageCaption = async (image) => {
       return null;
     }
 
-    // 1. Create a tiny thumbnail JUST for the AI. 
-    // Moondream is natively trained on 378px images. This shrinks the JSON payload
-    // by over 95%, completely preventing the Cloudflare gateway from crashing.
-    /*
-    const tinyAiBuffer = await sharp(imageBuffer)
-      .resize({ width: 384, height: 384, fit: 'inside' }) 
-      .jpeg({ quality: 80 })
-      .toBuffer();
-
-    // 2. Safely convert the lightweight buffer to an array
-    const imageArray = Array.from(new Uint8Array(tinyAiBuffer));
-    */
-    // 3. Define the Moondream endpoint
     const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/moondream/moondream3.1-9B-A2B`;
     
     const payload = {
@@ -80,7 +78,6 @@ const generateImageCaption = async (image) => {
     
     if (data.success) {
         console.log("Cloudflare AI API success:", data.result);
-      // Moondream returns the text in different keys depending on the internal wrapper
       return data.result.caption || data.result.response || data.result.description;
     } else {
       console.error("Cloudflare AI API Error:", data.errors);
@@ -93,7 +90,7 @@ const generateImageCaption = async (image) => {
 };
 
 
-// --- KV DATABASE SERVICES ---
+// --- CLOUDFLARE KV DATABASE SERVICES ---
 
 const checkKV = async (fileName) => {
   const kvApiUrl = `https://api.cloudflare.com/client/v4/accounts/${config.cloudflare.CF_ACCOUNT_ID}/storage/kv/namespaces/${config.cloudflare.KV_NAMESPACE_ID}/values/${fileName}`;
@@ -104,18 +101,16 @@ const checkKV = async (fileName) => {
   });
 
   if (response.ok) {
-    console.log(`[CACHE HIT] Found mapping in KV for ${fileName}`);
-    // We parse the JSON we saved earlier
+    console.log(`[CACHE HIT] Found mapping in Cloudflare KV for ${fileName}`);
     return await response.json();
   }
   
-  return null; // Cache miss
+  return null; 
 };
 
 const saveToKV = async (fileName, data) => {
   const kvApiUrl = `https://api.cloudflare.com/client/v4/accounts/${config.cloudflare.CF_ACCOUNT_ID}/storage/kv/namespaces/${config.cloudflare.KV_NAMESPACE_ID}/values/${fileName}`;
   
-  // Add a timestamp to the data
   const payload = {
     ...data,
     created_at: new Date().toISOString()
@@ -131,19 +126,50 @@ const saveToKV = async (fileName, data) => {
   });
 
   if (!response.ok) {
-    // We log the error but don't crash the whole app just because cache saving failed
     console.error(`KV Insertion Failed for ${fileName}: ${response.statusText}`);
   } else {
     console.log(`✅ KV Insertion Verified for ${fileName}`);
   }
 };
-// Note: You would also place your Cloudflare KV fetch/put logic in this file 
-// (checkKV and saveToKV) following the same pattern as above.
+
+
+// --- REDIS DATABASE SERVICES (LOCAL) ---
+
+const checkRedis = async (fileName) => {
+  try {
+    const data = await redisClient.get(fileName);
+    if (data) {
+      console.log(`[CACHE HIT] Found mapping in local Redis for ${fileName}`);
+      // Redis stores strings, so we parse the JSON back into a JavaScript object
+      return JSON.parse(data);
+    }
+    return null;
+  } catch (error) {
+    console.error(`Redis Fetch Error for ${fileName}:`, error.message);
+    return null;
+  }
+};
+
+const saveToRedis = async (fileName, data) => {
+  try {
+    const payload = {
+      ...data,
+      created_at: new Date().toISOString()
+    };
+    // Redis expects a string, so we stringify our JSON payload
+    await redisClient.set(fileName, JSON.stringify(payload));
+    console.log(`✅ Redis Insertion Verified for ${fileName}`);
+  } catch (error) {
+    console.error(`Redis Save Error for ${fileName}:`, error.message);
+  }
+};
 
 module.exports = {
   saveToLocal,
   saveToS3,
   generateImageCaption,
   checkKV,
-  saveToKV
+  saveToKV,
+  checkRedis,
+  saveToRedis
 };

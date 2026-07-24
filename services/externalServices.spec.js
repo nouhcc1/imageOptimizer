@@ -1,59 +1,69 @@
-const fs = require('fs').promises;
-const { S3Client } = require('@aws-sdk/client-s3');
-const services = require('./externalServices'); 
-const config = require('../config');
+// externalServices.spec.js
+const fs = require('fs');
 
 // ==========================================
-// 1. MOCKING DEPENDENCIES
+// 1. MOCK ALL EXTERNAL DEPENDENCIES FIRST
 // ==========================================
 
-// Mock the configuration so we have predictable test data
+// Mock Config
 jest.mock('../config', () => ({
+  redis: { REDIS_URL: 'redis://mocked-url:6379' },
   cloudflare: {
-    CF_ACCOUNT_ID: '12345678901234567890123456789012', 
-    R2_ACCESS_KEY_ID: 'test-access-key',
-    R2_SECRET_ACCESS_KEY: 'test-secret-key',
+    CF_ACCOUNT_ID: '12345678901234567890123456789012', // Exactly 32 chars
+    R2_ACCESS_KEY_ID: 'test-r2-key',
+    R2_SECRET_ACCESS_KEY: 'test-r2-secret',
     R2_BUCKET_NAME: 'test-bucket',
     R2_PUBLIC_URL: 'https://pub-test.r2.dev',
-    CF_API_TOKEN: 'test-token',
-    KV_NAMESPACE_ID: 'test-kv-namespace'
+    CF_API_TOKEN: 'test-cf-token',
+    KV_NAMESPACE_ID: 'test-kv-id'
   }
 }));
 
-// Mock the AWS S3 Client safely to avoid Jest hoisting errors
-jest.mock('@aws-sdk/client-s3', () => {
-  // 1. Create the mock function INSIDE the factory
-  const mockSend = jest.fn().mockResolvedValue({ ETag: '"12345"' });
-  
-  // 2. Build the fake S3 class
-  const MockS3Client = jest.fn(() => ({
-    send: mockSend
-  }));
-  
-  // 3. Attach the mock directly to the class so we can assert on it later
-  MockS3Client._mockSend = mockSend; 
+// Mock FS to prevent writing actual files to disk
+jest.mock('fs', () => ({
+  promises: { writeFile: jest.fn().mockResolvedValue(true) }
+}));
 
-  return {
-    S3Client: MockS3Client,
-    PutObjectCommand: jest.fn((args) => args)
-  };
-});
+// Mock AWS S3
+const mockS3Send = jest.fn();
+jest.mock('@aws-sdk/client-s3', () => ({
+  S3Client: jest.fn(() => ({ send: mockS3Send })),
+  PutObjectCommand: jest.fn((args) => args)
+}));
+
+// Mock Redis
+const mockRedisGet = jest.fn();
+const mockRedisSet = jest.fn();
+const mockRedisConnect = jest.fn().mockResolvedValue(true);
+const mockRedisOn = jest.fn();
+
+jest.mock('redis', () => ({
+  createClient: jest.fn(() => ({
+    on: mockRedisOn,
+    connect: mockRedisConnect,
+    get: mockRedisGet,
+    set: mockRedisSet
+  }))
+}));
+
+// Mock Global Fetch for Cloudflare APIs
+global.fetch = jest.fn();
 
 // ==========================================
-// 2. TEST SUITE
+// 2. REQUIRE SERVICE AFTER MOCKING
 // ==========================================
+const externalServices = require('./externalServices');
+const fsPromises = require('fs').promises;
+const { PutObjectCommand } = require('@aws-sdk/client-s3');
+const config = require('../config');
 
-describe('Service Logic Specifications', () => {
-  
+describe('External Services Specifications', () => {
+
   beforeEach(() => {
-    // Clear all mocks and hide console logs to keep test output clean
     jest.clearAllMocks();
-    global.fetch = jest.fn();
+    // Silence console logs and errors to keep the test terminal clean
     jest.spyOn(console, 'log').mockImplementation(() => {});
     jest.spyOn(console, 'error').mockImplementation(() => {});
-    
-    // Safely intercept the file system here to prevent real files from saving
-    jest.spyOn(fs, 'writeFile').mockResolvedValue(true);
   });
 
   afterAll(() => {
@@ -61,107 +71,153 @@ describe('Service Logic Specifications', () => {
   });
 
   // --- STORAGE TESTS ---
-  describe('Storage Services', () => {
-    
-    test('saveToLocal should write a file to the correct directory', async () => {
+  describe('Storage Methods', () => {
+    test('saveToLocal should write buffer to disk and return path', async () => {
       const dummyBuffer = Buffer.from('fake-image-data');
       const fileName = 'test.jpg';
 
-      const filePath = await services.saveToLocal(dummyBuffer, fileName);
+      const filePath = await externalServices.saveToLocal(dummyBuffer, fileName);
 
-      expect(fs.writeFile).toHaveBeenCalledTimes(1);
-      // We check that the path ends with our filename
-      expect(filePath.endsWith('public\\uploads\\test.jpg') || filePath.endsWith('public/uploads/test.jpg')).toBeTruthy();
+      expect(fsPromises.writeFile).toHaveBeenCalledTimes(1);
+      // Ensure the path ends with our filename (OS agnostic check)
+      expect(filePath.replace(/\\/g, '/').endsWith('public/uploads/test.jpg')).toBeTruthy();
     });
 
-    test('saveToS3 should upload buffer to Cloudflare R2 and return the public URL', async () => {
+    test('saveToS3 should upload to R2 and return the public URL', async () => {
       const dummyBuffer = Buffer.from('fake-image-data');
       
-      const result = await services.saveToS3(dummyBuffer, 'test.webp', 'webp');
+      const result = await externalServices.saveToS3(dummyBuffer, 'test.webp', 'webp');
 
-      expect(S3Client._mockSend).toHaveBeenCalledTimes(1);
+      expect(mockS3Send).toHaveBeenCalledTimes(1);
       
-      // Use the dynamic config variable so it matches our mocked config
+      // Verify PutObjectCommand was constructed properly
+      const callArgs = PutObjectCommand.mock.calls[0][0];
+      expect(callArgs.Bucket).toBe(config.cloudflare.R2_BUCKET_NAME);
+      expect(callArgs.ContentType).toBe('image/webp');
+      
       expect(result).toBe(`${config.cloudflare.R2_PUBLIC_URL}/test.webp`);
     });
-
   });
 
-  // --- AI TESTS ---
-  describe('AI Services (Moondream)', () => {
-
-    test('generateImageCaption should return caption on successful API call', async () => {
-      // Mock a successful Cloudflare AI response
+  // --- CLOUDFLARE AI TESTS ---
+  describe('AI Services', () => {
+    test('generateImageCaption should return caption on success', async () => {
       global.fetch.mockResolvedValueOnce({
         json: jest.fn().mockResolvedValue({
           success: true,
-          result: { caption: 'A beautiful sunset over the mountains.' }
+          result: { caption: 'A majestic mountain landscape.' }
         })
       });
 
-      const result = await services.generateImageCaption([1, 2, 3]); // Dummy array
+      const result = await externalServices.generateImageCaption([255, 216, 255]); // Fake array
 
       expect(global.fetch).toHaveBeenCalledTimes(1);
-      expect(result).toBe('A beautiful sunset over the mountains.');
+      expect(result).toBe('A majestic mountain landscape.');
     });
 
-    test('generateImageCaption should return null if the API returns an error', async () => {
-      // Mock an API failure (e.g., bad token)
+    test('generateImageCaption should handle API errors gracefully', async () => {
       global.fetch.mockResolvedValueOnce({
-        json: jest.fn().mockResolvedValue({
-          success: false,
-          errors: ['Authentication failed']
-        })
+        json: jest.fn().mockResolvedValue({ success: false, errors: ['Unauthorized'] })
       });
 
-      const result = await services.generateImageCaption([1, 2, 3]);
+      const result = await externalServices.generateImageCaption([]);
 
       expect(result).toBeNull();
-      expect(console.error).toHaveBeenCalled();
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining('Cloudflare AI API Error'), ['Unauthorized']);
+    });
+
+    test('generateImageCaption should catch network exceptions', async () => {
+      global.fetch.mockRejectedValueOnce(new Error('Network offline'));
+
+      const result = await externalServices.generateImageCaption([]);
+
+      expect(result).toBeNull();
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining('Network/Fetch Error'), 'Network offline');
     });
   });
 
   // --- KV DATABASE TESTS ---
-  describe('KV Database Services', () => {
-
-    test('checkKV should return parsed JSON on cache hit', async () => {
-      const mockData = { original_url: 'http://example.com/img.jpg', optimized_link: '...' };
-      
+  describe('Cloudflare KV Database', () => {
+    test('checkKV should return JSON object on cache hit (200 OK)', async () => {
+      const mockData = { url: 'https://r2.dev/img.jpg', caption: 'test' };
       global.fetch.mockResolvedValueOnce({
         ok: true,
         json: jest.fn().mockResolvedValue(mockData)
       });
 
-      const result = await services.checkKV('test-file.jpg');
+      const result = await externalServices.checkKV('test-file.avif');
 
-      expect(global.fetch).toHaveBeenCalledTimes(1);
       expect(result).toEqual(mockData);
     });
 
-    test('checkKV should return null on cache miss', async () => {
-      global.fetch.mockResolvedValueOnce({ ok: false }); // e.g., 404 Not Found
+    test('checkKV should return null on cache miss (404)', async () => {
+      global.fetch.mockResolvedValueOnce({ ok: false });
 
-      const result = await services.checkKV('missing-file.jpg');
+      const result = await externalServices.checkKV('missing.avif');
 
       expect(result).toBeNull();
     });
 
-    test('saveToKV should inject a timestamp and PUT data to Cloudflare', async () => {
+    test('saveToKV should append timestamp and make PUT request', async () => {
       global.fetch.mockResolvedValueOnce({ ok: true });
 
-      const dummyData = { url: 'http://example.com/img.jpg' };
-      await services.saveToKV('test-file.jpg', dummyData);
+      await externalServices.saveToKV('new-file.jpg', { url: 'https://test.com/img.jpg' });
 
       expect(global.fetch).toHaveBeenCalledTimes(1);
-      
-      // Extract the body sent to fetch to ensure created_at was appended
       const fetchArgs = global.fetch.mock.calls[0];
+      
+      expect(fetchArgs[1].method).toBe('PUT');
+      
       const requestBody = JSON.parse(fetchArgs[1].body);
-
-      expect(requestBody.url).toBe('http://example.com/img.jpg');
-      expect(requestBody).toHaveProperty('created_at');
-      expect(console.log).toHaveBeenCalledWith(expect.stringContaining('✅ KV Insertion Verified'));
+      expect(requestBody.url).toBe('https://test.com/img.jpg');
+      expect(requestBody).toHaveProperty('created_at'); // Verifies timestamp injection
     });
   });
 
+  // --- REDIS TESTS ---
+  describe('Local Redis Cache', () => {
+    test('checkRedis should parse and return data on cache hit', async () => {
+      const mockData = { url: 'local-path.jpg', caption: 'dog' };
+      // Redis returns strings!
+      mockRedisGet.mockResolvedValueOnce(JSON.stringify(mockData));
+
+      const result = await externalServices.checkRedis('redis-test.jpg');
+
+      expect(mockRedisGet).toHaveBeenCalledWith('redis-test.jpg');
+      expect(result).toEqual(mockData); // Should be parsed back to an object
+    });
+
+    test('checkRedis should return null on cache miss', async () => {
+      mockRedisGet.mockResolvedValueOnce(null);
+
+      const result = await externalServices.checkRedis('missing-redis.jpg');
+
+      expect(result).toBeNull();
+    });
+
+    test('saveToRedis should stringify payload with timestamp and save', async () => {
+      mockRedisSet.mockResolvedValueOnce('OK');
+
+      await externalServices.saveToRedis('save-test.jpg', { url: 'local.jpg' });
+
+      expect(mockRedisSet).toHaveBeenCalledTimes(1);
+      
+      const callArgs = mockRedisSet.mock.calls[0];
+      expect(callArgs[0]).toBe('save-test.jpg');
+      
+      // Parse the saved string to verify contents
+      const savedPayload = JSON.parse(callArgs[1]);
+      expect(savedPayload.url).toBe('local.jpg');
+      expect(savedPayload).toHaveProperty('created_at');
+    });
+
+    test('saveToRedis should handle database failures safely', async () => {
+      mockRedisSet.mockRejectedValueOnce(new Error('Redis connection lost'));
+
+      await externalServices.saveToRedis('fail-test.jpg', { url: 'local.jpg' });
+
+      // Code shouldn't crash, it should just log the error
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining('Redis Save Error'), 'Redis connection lost');
+    });
+  });
 });

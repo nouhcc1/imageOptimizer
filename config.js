@@ -10,6 +10,9 @@ const config = {
     CF_API_TOKEN: process.env.CF_API_TOKEN,
     KV_NAMESPACE_ID: process.env.KV_NAMESPACE_ID,
   },
+  redis: {
+    REDIS_URL: process.env.REDIS_URL || 'redis://localhost:6379', // Default to localhost if not set
+  },
   server: {
     port: process.env.PORT || 3000
   }

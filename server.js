@@ -7,10 +7,10 @@ const index = require('./routes/index');
 
 
 const app = express();
-
+app.use(express.json());
 // 2. Mount the router to the '/img' path
 app.use('/', index);
-app.use('/img', imageRoutes);
+app.use('/', imageRoutes);
 
 
 if (require.main === module) {

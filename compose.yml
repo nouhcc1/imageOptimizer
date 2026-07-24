@@ -1,0 +1,43 @@
+services:
+  # 1. The Database Service
+  redis:
+    image: redis:7-alpine
+    container_name: local-redis-secure
+    ports:
+      - "6379:6379"
+    command: redis-server --requirepass "mySuperSecretPassword"
+    restart: unless-stopped
+
+  # 2. Your Node.js API Service
+  app:
+    build: 
+      context: .              
+      dockerfile: Dockerfile  
+    container_name: my-image-optimizer
+    ports:
+      - "3000:3000"
+    environment:
+      - REDIS_URL=redis://default:mySuperSecretPassword@redis:6379
+      - CF_ACCOUNT_ID=
+      - R2_ACCESS_KEY_ID=
+      - R2_SECRET_ACCESS_KEY=
+      - R2_BUCKET_NAME=
+      - R2_PUBLIC_URL=
+      - CF_API_TOKEN=
+      - KV_NAMESPACE_ID=
+    depends_on:
+      - redis
+    restart: unless-stopped
+    
+    # --- ADD THIS TO ENABLE LIVE SYNC ---
+    volumes:
+      # Maps your current local folder to the /app folder in the container
+      - .:/app 
+      
+      # The "Trap": Protects the container's Linux-compiled node_modules 
+      # from being overwritten by your local host machine's node_modules
+      - /app/node_modules 
+
+    # Override the default "npm start" to use Node's native watch mode
+    # (Change 'server.js' if your main file is named 'app.js' or 'index.js')
+    command: node --watch server.js

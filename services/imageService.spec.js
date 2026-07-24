@@ -1,159 +1,195 @@
+// imageService.spec.js
 const crypto = require('crypto');
 const imageProcessor = require('./imageProcessor');
 const external = require('./externalServices');
-const { processAndCacheImage } = require('./imageService'); 
+const { processAndCacheImage } = require('./imageService');
 
 // ==========================================
-// 1. MOCKING DEPENDENCIES
+// 1. SETUP MOCKS
 // ==========================================
 
-// Mock the image processor
-jest.mock('./imageProcessor', () => ({
-  applyTransformations: jest.fn().mockResolvedValue(Buffer.from('processed-image'))
-}));
-
-// Mock the external services (KV, S3, Local, AI)
-jest.mock('./externalServices', () => ({
-  generateImageCaption: jest.fn().mockResolvedValue('A mocked AI caption'),
-  checkKV: jest.fn(),
-  saveToLocal: jest.fn().mockResolvedValue('/mock/path/file.jpg'),
-  saveToS3: jest.fn().mockResolvedValue('https://pub-test.r2.dev/file.jpg'),
-  saveToKV: jest.fn().mockResolvedValue(true)
-}));
-
-// Mock crypto so we don't have to guess the hash in our tests
+// A. Mock Crypto so we get predictable filenames instead of random hashes
 jest.mock('crypto', () => ({
   createHash: jest.fn(() => ({
     update: jest.fn().mockReturnThis(),
-    digest: jest.fn().mockReturnValue('fakehash123') // Always return this predictable string
+    digest: jest.fn().mockReturnValue('mocked-hash-123')
   }))
 }));
 
-// ==========================================
-// 2. TEST SUITE
-// ==========================================
+// B. Mock Image Processor
+jest.mock('./imageProcessor', () => ({
+  applyTransformations: jest.fn()
+}));
 
-describe('Image Processing Orchestrator Specifications', () => {
-  const dummyImgUrl = 'https://example.com/test.jpg';
-  
+// C. Mock External Services (Databases, AI, and Storage)
+jest.mock('./externalServices', () => ({
+  checkRedis: jest.fn(),
+  checkKV: jest.fn(),
+  saveToLocal: jest.fn(),
+  saveToS3: jest.fn(),
+  saveToRedis: jest.fn(),
+  saveToKV: jest.fn(),
+  generateImageCaption: jest.fn()
+}));
+
+describe('Image Orchestration Service', () => {
+  const dummyImgUrl = 'https://example.com/image.jpg';
+  const dummyBuffer = Buffer.from('original-downloaded-image');
+  const processedBuffer = Buffer.from('processed-image');
+
   beforeEach(() => {
     jest.clearAllMocks();
-    
-    // Setup a default successful fetch mock
+
+    // 1. Mock global fetch to pretend we successfully downloaded an image
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
-      arrayBuffer: jest.fn().mockResolvedValue(new ArrayBuffer(8))
+      arrayBuffer: jest.fn().mockResolvedValue(dummyBuffer.buffer)
     });
+
+    // 2. Mock processor to return our fake processed buffer
+    imageProcessor.applyTransformations.mockResolvedValue(processedBuffer);
   });
 
   afterAll(() => {
     jest.restoreAllMocks();
   });
 
-  // --- CACHE LOGIC ---
-
-  test('should return cached data immediately if found in KV', async () => {
-    // 1. Force a cache hit
-    const mockCachedData = { url: 'https://cached.com/img.webp', localPath: null, caption: null };
-    external.checkKV.mockResolvedValueOnce(mockCachedData);
-
-    const options = { format: 'webp', width: 300 };
-    const result = await processAndCacheImage(dummyImgUrl, options);
-
-    // 2. Verify it built the filename correctly using our mocked hash
-    expect(external.checkKV).toHaveBeenCalledWith('fakehash123.webp');
-
-    // 3. Verify it returned the cached object
-    expect(result.isCached).toBe(true);
-    expect(result.url).toBe(mockCachedData.url);
-
-    // 4. CRITICAL: Verify it skipped fetching and processing to save bandwidth
-    expect(global.fetch).not.toHaveBeenCalled();
-    expect(imageProcessor.applyTransformations).not.toHaveBeenCalled();
-  });
-
-  // --- ROUTING & SAVING LOGIC (CACHE MISS) ---
-
-  test('should process and save to S3 when source is NOT local', async () => {
-    // Force a cache miss
-    external.checkKV.mockResolvedValueOnce(null);
-
-    const options = { format: 'webp', source: 's3' };
-    const result = await processAndCacheImage(dummyImgUrl, options);
-
-    // Verify it processed the image
-    expect(global.fetch).toHaveBeenCalledWith(dummyImgUrl);
-    expect(imageProcessor.applyTransformations).toHaveBeenCalled();
-
-    // Verify it routed to S3, not Local
-    expect(external.saveToS3).toHaveBeenCalledWith(expect.any(Buffer), 'fakehash123.webp', 'webp');
-    expect(external.saveToLocal).not.toHaveBeenCalled();
-
-    // Verify it saved the final data to the KV Database
-    expect(external.saveToKV).toHaveBeenCalledWith('fakehash123.webp', {
-      url: 'https://pub-test.r2.dev/file.jpg', // from our saveToS3 mock
-      localPath: null,
-      caption: null
-    });
-
-    // Verify the return object
-    expect(result.isCached).toBe(false);
-    expect(result.contentType).toBe('image/webp');
-  });
-
-  test('should process and save to local disk when source IS local', async () => {
-    external.checkKV.mockResolvedValueOnce(null);
-
-    const options = { format: 'png', source: 'local' };
-    await processAndCacheImage(dummyImgUrl, options);
-
-    // Verify it routed to Local, not S3
-    expect(external.saveToLocal).toHaveBeenCalledWith(expect.any(Buffer), 'fakehash123.png');
-    expect(external.saveToS3).not.toHaveBeenCalled();
-
-    // Verify KV saved the localPath
-    expect(external.saveToKV).toHaveBeenCalledWith('fakehash123.png', {
-      url: null,
-      localPath: '/mock/path/file.jpg', // from our saveToLocal mock
-      caption: null
-    });
-  });
-
-  // --- AI CAPTION LOGIC ---
-
-  test('should fetch and save an AI caption if options.caption is true', async () => {
-    external.checkKV.mockResolvedValueOnce(null);
-
-    const options = { format: 'avif', caption: true };
-    const result = await processAndCacheImage(dummyImgUrl, options);
-
-    // Verify the external AI service was called
-    expect(external.generateImageCaption).toHaveBeenCalledWith(dummyImgUrl);
-
-    // Verify it attached the caption to the KV save
-    expect(external.saveToKV).toHaveBeenCalledWith('fakehash123.avif', expect.objectContaining({
-      caption: 'A mocked AI caption'
-    }));
-
-    // Verify the caption is in the final return payload
-    expect(result.caption).toBe('A mocked AI caption');
-  });
-
-  // --- ERROR HANDLING ---
-
-  test('should throw an error if fetching the original image fails', async () => {
-    external.checkKV.mockResolvedValueOnce(null);
+  // --- 1. CACHE HIT TESTS ---
+  describe('Cache Hit Scenarios', () => {
     
-    // Simulate a 404 Not Found from the original image server
-    global.fetch.mockResolvedValueOnce({ ok: false });
+    test('should return immediately if image exists in Local Redis cache', async () => {
+      const options = { source: 'local', format: 'webp' };
+      const cachedPayload = { url: null, localPath: '/uploads/img.webp', caption: 'A dog' };
+      
+      external.checkRedis.mockResolvedValueOnce(cachedPayload);
 
-    await expect(
-      processAndCacheImage(dummyImgUrl, { format: 'webp' })
-    ).rejects.toThrow('Could not fetch the original image.');
+      const result = await processAndCacheImage(dummyImgUrl, options);
 
-    // Verify it stopped executing immediately and didn't process or save anything
-    expect(imageProcessor.applyTransformations).not.toHaveBeenCalled();
-    expect(external.saveToS3).not.toHaveBeenCalled();
+      // Verify it checked Redis and NOT Cloudflare KV
+      expect(external.checkRedis).toHaveBeenCalledWith('mocked-hash-123.webp');
+      expect(external.checkKV).not.toHaveBeenCalled();
+      
+      // Verify it skipped downloading and processing entirely!
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(imageProcessor.applyTransformations).not.toHaveBeenCalled();
+      
+      // Verify the final return object
+      expect(result).toEqual({
+        isCached: true,
+        url: null,
+        path: '/uploads/img.webp',
+        caption: 'A dog'
+      });
+    });
+
+    test('should return immediately if image exists in Cloudflare KV cache', async () => {
+      const options = { source: 's3', format: 'avif' };
+      const cachedPayload = { url: 'https://r2.dev/img.avif', localPath: null, caption: null };
+      
+      external.checkKV.mockResolvedValueOnce(cachedPayload);
+
+      const result = await processAndCacheImage(dummyImgUrl, options);
+
+      expect(external.checkKV).toHaveBeenCalledWith('mocked-hash-123.avif');
+      expect(external.checkRedis).not.toHaveBeenCalled();
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(result.isCached).toBe(true);
+      expect(result.url).toBe('https://r2.dev/img.avif');
+    });
+  });
+
+  // --- 2. FETCH FAILURE TESTS ---
+  describe('Download Failure Scenarios', () => {
+    
+    test('should throw a Network Failure error if the URL is unreachable', async () => {
+      const options = { source: 'local', format: 'png' };
+      external.checkRedis.mockResolvedValueOnce(null); // Force cache miss
+      
+      // Simulate a fetch crash (e.g. bad domain, offline)
+      global.fetch.mockRejectedValueOnce(new Error('fetch failed'));
+
+      await expect(processAndCacheImage(dummyImgUrl, options))
+        .rejects
+        .toThrow(`Network failure: Could not reach URL (${dummyImgUrl})`);
+    });
+
+    test('should throw an HTTP Error if the server returns a 404 or 500', async () => {
+      const options = { source: 'local', format: 'png' };
+      external.checkRedis.mockResolvedValueOnce(null); 
+      
+      // Simulate a successful connection, but a 404 Not Found response
+      global.fetch.mockResolvedValueOnce({ ok: false, status: 404 });
+
+      await expect(processAndCacheImage(dummyImgUrl, options))
+        .rejects
+        .toThrow('HTTP Error: Server responded with status 404');
+    });
+  });
+
+  // --- 3. FULL PIPELINE (CACHE MISS) TESTS ---
+  describe('Full Processing Pipeline (Cache Miss)', () => {
+
+    test('should run local pipeline: fetch, process, save local, save redis', async () => {
+      const options = { source: 'local', format: 'webp', width: 500 };
+      external.checkRedis.mockResolvedValueOnce(null); // Cache miss
+      external.saveToLocal.mockResolvedValueOnce('/uploads/mocked-hash-123.webp');
+
+      const result = await processAndCacheImage(dummyImgUrl, options);
+
+      // 1. Verify it downloaded the image
+      expect(global.fetch).toHaveBeenCalledWith(dummyImgUrl);
+      
+      // 2. Verify no captioning was triggered
+      expect(external.generateImageCaption).not.toHaveBeenCalled();
+
+      // 3. Verify it processed the image
+      expect(imageProcessor.applyTransformations).toHaveBeenCalledWith(expect.any(Buffer), options);
+
+      // 4. Verify it saved to Local Storage and Redis
+      expect(external.saveToLocal).toHaveBeenCalledWith(processedBuffer, 'mocked-hash-123.webp');
+      expect(external.saveToRedis).toHaveBeenCalledWith('mocked-hash-123.webp', {
+        url: null,
+        localPath: '/uploads/mocked-hash-123.webp',
+        caption: null
+      });
+
+      // 5. Verify the final result
+      expect(result).toEqual({
+        isCached: false,
+        buffer: processedBuffer,
+        contentType: 'image/webp',
+        caption: null
+      });
+    });
+
+    test('should run S3 pipeline: fetch, caption AI, process, save S3, save KV', async () => {
+      const options = { source: 's3', format: 'avif', caption: true };
+      external.checkKV.mockResolvedValueOnce(null); // Cache miss
+      
+      external.generateImageCaption.mockResolvedValueOnce('An AI generated description');
+      external.saveToS3.mockResolvedValueOnce('https://r2.dev/mocked-hash-123.avif');
+
+      const result = await processAndCacheImage(dummyImgUrl, options);
+
+      // 1. Verify Cloudflare AI Captioning was called
+      expect(external.generateImageCaption).toHaveBeenCalledTimes(1);
+
+      // 2. Verify it saved to S3 and Cloudflare KV
+      expect(external.saveToS3).toHaveBeenCalledWith(processedBuffer, 'mocked-hash-123.avif', 'avif');
+      expect(external.saveToKV).toHaveBeenCalledWith('mocked-hash-123.avif', {
+        url: 'https://r2.dev/mocked-hash-123.avif',
+        localPath: null,
+        caption: 'An AI generated description'
+      });
+
+      // 3. Verify the final result includes the generated caption
+      expect(result).toEqual({
+        isCached: false,
+        buffer: processedBuffer,
+        contentType: 'image/avif',
+        caption: 'An AI generated description'
+      });
+    });
   });
 
 });
