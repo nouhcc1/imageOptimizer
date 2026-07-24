@@ -11,7 +11,7 @@ services:
   # 2. Your Node.js API Service
   app:
     # --- REQUIRED FOR DOCKER COMPOSE PUSH ---
-    image: ghcr.io/YOUR_GITHUB_USERNAME/image-optimizer:latest
+    image: ghcr.io/nouhcc1/image-optimizer:latest
     
     build: 
       context: .              
