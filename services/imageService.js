@@ -3,59 +3,55 @@ const imageProcessor = require('./imageProcessor');
 const external = require('./externalServices');
 const config = require('../config');
 
-const processAndCacheImage = async (imgUrl, options) => {
-  // 1. Generate unique hash based on ALL options
+// 1. Helper to generate consistent filenames
+const generateFileName = (imgUrl, options) => {
   const hashString = `${imgUrl}-${options.width}-${options.height}-${options.format}-${options.filter}-${options.job}`;
   const uniqueHash = crypto.createHash('sha256').update(hashString).digest('hex');
-  const fileName = `${uniqueHash}.${options.format}`;
+  return `${uniqueHash}.${options.format}`;
+};
 
-  // 2. Check Cache
+// 2. NEW: Standalone Cache Checker
+const checkCache = async (imgUrl, options) => {
+  const fileName = generateFileName(imgUrl, options);
+  
   let cachedData = null;
   if (options.source === 'local') {
     cachedData = await external.checkRedis(fileName);
   } else {
     cachedData = await external.checkKV(fileName);
   }
+  
+  return cachedData; // Returns { url, localPath, caption } or null
+};
 
-  if (cachedData) {
-    return { 
-      isCached: true, 
-      url: cachedData.url, 
-      path: cachedData.localPath, 
-      caption: cachedData.caption 
-    };
-  }
+// 3. Process image (Now ONLY runs on a cache miss)
+const processAndCacheImage = async (imgUrl, options) => {
+  const fileName = generateFileName(imgUrl, options);
 
-  // 3. Fetch original image FIRST
+  // Fetch original image
   let response;
   try {
     response = await fetch(imgUrl);
   } catch (error) {
-    // This catches the 'fetch failed' network error and tells you exactly what URL broke it
-    throw new Error(`Network failure: Could not reach URL (${imgUrl}). Make sure it includes http:// or https://`);
+    throw new Error(`Network failure: Could not reach URL (${imgUrl}).`);
   }
 
-  if (!response.ok) {
-    throw new Error(`HTTP Error: Server responded with status ${response.status}`);
-  }
+  if (!response.ok) throw new Error(`HTTP Error: Server responded with status ${response.status}`);
 
   const arrayBuffer = await response.arrayBuffer();
   let buffer = Buffer.from(arrayBuffer);
 
-  // 4. Cloudflare AI Captioning
-  // Now that we have the actual image buffer, we can pass it to the AI.
+  // Cloudflare AI Captioning
   let caption = null;
   if (options.caption) {
-    // Note: If you uncommented your Sharp resizing logic in externalServices.js, 
-    // you can just pass 'buffer' directly here. If not, you must convert it to an array first:
     const imageArray = Array.from(new Uint8Array(buffer));
     caption = await external.generateImageCaption(imageArray);
   }
 
-  // 5. Process the image (Sharp logic + Filters + Remove BG)
+  // Process the image
   buffer = await imageProcessor.applyTransformations(buffer, options);
 
-  // 6. Save the image (Local vs S3 routing)
+  // Save the image
   let finalUrl = null;
   let localPath = null;
   
@@ -65,12 +61,8 @@ const processAndCacheImage = async (imgUrl, options) => {
     finalUrl = await external.saveToS3(buffer, fileName, options.format);
   }
 
-  // 7. Save metadata to the correct Cache
-  const cachePayload = { 
-    url: finalUrl, 
-    localPath: localPath,
-    caption: caption 
-  };
+  // Save metadata to cache
+  const cachePayload = { url: finalUrl, localPath, caption };
 
   if (options.source === 'local') {
     await external.saveToRedis(fileName, cachePayload);
@@ -79,11 +71,12 @@ const processAndCacheImage = async (imgUrl, options) => {
   }
 
   return {
-    isCached: false,
     buffer,
     contentType: `image/${options.format}`,
-    caption
+    caption,
+    path: localPath,
+    url: finalUrl
   };
 };
 
-module.exports = { processAndCacheImage };
+module.exports = { checkCache, processAndCacheImage };

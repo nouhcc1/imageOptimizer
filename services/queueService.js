@@ -21,7 +21,6 @@ const addImageJob = async (imgUrl, options) => {
 };
 
 // 4. Create the Worker (This is the factory worker taking jobs one by one)
-// concurrency: 1 ensures it only processes ONE image at a time, preventing freezes
 const imageWorker = new Worker('ImageProcessingQueue', async (job) => {
   console.log(`⚙️ Processing job ${job.id}...`);
   
@@ -30,7 +29,16 @@ const imageWorker = new Worker('ImageProcessingQueue', async (job) => {
   // Call your exact imageService logic here
   const result = await processAndCacheImage(imgUrl, options);
   
-  return result; // The result is saved in Redis when finished
+  // 🚀 CRITICAL FIX: We strip out the `buffer` before returning!
+  // BullMQ saves whatever is returned here into Redis. 
+  // By returning only text paths/URLs, Redis stays tiny and fast.
+  return {
+    path: result.path,
+    url: result.url,
+    caption: result.caption,
+    contentType: result.contentType
+  };
+
 }, { 
   connection,
   concurrency: 1 

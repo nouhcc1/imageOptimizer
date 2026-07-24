@@ -6,15 +6,18 @@
   <title>Image Optimizer API</title>
   <style>
     :root {
-      --primary: #3b82f6;
-      --primary-hover: #2563eb;
-      --bg: #f8fafc;
+      /* Colorful Modern Palette */
+      --primary: #8b5cf6; /* Vibrant Purple */
+      --primary-hover: #7c3aed;
+      --secondary: #ec4899; /* Vibrant Pink */
+      --bg-gradient: linear-gradient(135deg, #fdf4ff 0%, #e0e7ff 100%);
       --surface: #ffffff;
-      --text-main: #0f172a;
+      --text-main: #1e293b;
       --text-muted: #64748b;
       --border: #e2e8f0;
-      --radius: 12px;
-      --shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+      --radius: 16px;
+      --shadow-sm: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
+      --shadow-lg: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
     }
 
     * {
@@ -27,8 +30,9 @@
       font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       line-height: 1.6;
       color: var(--text-main);
-      background-color: var(--bg);
-      padding: 2rem 1rem;
+      background: var(--bg-gradient);
+      min-height: 100vh;
+      padding: 3rem 1rem;
     }
 
     .container {
@@ -36,43 +40,69 @@
       margin: 0 auto;
     }
 
+    /* --- ANIMATIONS --- */
+    @keyframes fadeInUp {
+      from { opacity: 0; transform: translateY(20px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes pulse-border {
+      0% { box-shadow: 0 0 0 0 rgba(139, 92, 246, 0.4); }
+      70% { box-shadow: 0 0 0 8px rgba(139, 92, 246, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(139, 92, 246, 0); }
+    }
+
+    .fade-in {
+      animation: fadeInUp 0.5s ease-out forwards;
+    }
+
     header {
       text-align: center;
-      margin-bottom: 2.5rem;
+      margin-bottom: 3rem;
+      animation: fadeInUp 0.5s ease-out;
     }
 
     h1 {
-      font-size: 2.5rem;
+      font-size: 3rem;
       margin-bottom: 0.5rem;
-      color: var(--text-main);
+      background: linear-gradient(to right, var(--primary), var(--secondary));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
       letter-spacing: -0.025em;
     }
 
     header p {
       color: var(--text-muted);
-      font-size: 1.1rem;
+      font-size: 1.15rem;
+      font-weight: 500;
     }
 
     h2 {
       font-size: 1.5rem;
       margin-bottom: 1rem;
-      margin-top: 2rem;
       color: var(--text-main);
     }
 
     /* --- PLAYGROUND (LIVE DEMO) --- */
-    .playground {
+    .playground, .docs {
       background: var(--surface);
-      padding: 2rem;
+      padding: 2.5rem;
       border-radius: var(--radius);
-      box-shadow: var(--shadow);
-      border: 1px solid var(--border);
+      box-shadow: var(--shadow-lg);
+      border: 1px solid rgba(255, 255, 255, 0.5);
       margin-bottom: 3rem;
+      backdrop-filter: blur(10px);
+      transition: transform 0.3s ease, box-shadow 0.3s ease;
+    }
+
+    .playground:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 25px 30px -5px rgba(0, 0, 0, 0.12);
     }
 
     .playground-header {
-      margin-bottom: 1.5rem;
-      border-bottom: 1px solid var(--border);
+      margin-bottom: 2rem;
+      border-bottom: 2px dashed var(--border);
       padding-bottom: 1rem;
     }
 
@@ -86,8 +116,8 @@
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 1.25rem;
-      margin-bottom: 1.5rem;
+      gap: 1.5rem;
+      margin-bottom: 2rem;
     }
 
     .form-group {
@@ -104,150 +134,169 @@
       margin-bottom: 0.5rem;
       font-size: 0.9rem;
       color: var(--text-main);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
     }
 
     input[type="url"],
     input[type="number"],
     select {
-      padding: 0.75rem;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      font-size: 0.95rem;
-      background-color: var(--bg);
-      transition: border-color 0.2s, box-shadow 0.2s;
+      padding: 0.85rem;
+      border: 2px solid var(--border);
+      border-radius: 10px;
+      font-size: 1rem;
+      background-color: #f8fafc;
+      transition: all 0.3s ease;
     }
 
     input:focus, select:focus {
       outline: none;
       border-color: var(--primary);
-      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+      background-color: #ffffff;
+      box-shadow: 0 0 0 4px rgba(139, 92, 246, 0.15);
     }
 
     .url-output {
       margin-top: 2rem;
-      padding: 1.25rem;
-      background: #eff6ff;
-      border: 1px solid #bfdbfe;
-      border-radius: 8px;
+      padding: 1.5rem;
+      background: linear-gradient(to right, #f5f3ff, #fdf2f8);
+      border: 1px solid #e9d5ff;
+      border-radius: 12px;
       word-break: break-all;
+      transition: all 0.3s ease;
     }
 
     .url-output strong {
       display: block;
       margin-bottom: 0.5rem;
-      color: #1e3a8a;
+      color: var(--primary);
       font-size: 0.9rem;
       text-transform: uppercase;
       letter-spacing: 0.05em;
     }
 
     .url-output a {
-      color: var(--primary);
-      font-weight: 600;
+      color: var(--text-main);
+      font-weight: 700;
       text-decoration: none;
       font-size: 1.1rem;
       font-family: monospace;
     }
 
     .url-output a:hover {
-      text-decoration: underline;
+      color: var(--secondary);
     }
 
     /* --- POST BUTTON STYLES --- */
     .btn-post {
-      margin-top: 1rem;
-      padding: 0.85rem 1.5rem;
-      background-color: var(--primary);
+      margin-top: 1.5rem;
+      padding: 1rem 2rem;
+      background: linear-gradient(135deg, var(--primary), var(--secondary));
       color: white;
       border: none;
-      border-radius: 8px;
-      font-weight: 600;
+      border-radius: 12px;
+      font-weight: 700;
       cursor: pointer;
       width: 100%;
-      font-size: 1rem;
-      transition: background-color 0.2s;
+      font-size: 1.1rem;
+      transition: all 0.3s ease;
+      box-shadow: 0 4px 15px rgba(236, 72, 153, 0.3);
     }
 
     .btn-post:hover {
-      background-color: var(--primary-hover);
+      transform: translateY(-2px);
+      box-shadow: 0 6px 20px rgba(236, 72, 153, 0.4);
+    }
+
+    .btn-post.processing {
+      animation: pulse-border 1.5s infinite;
+      background: linear-gradient(135deg, #64748b, #94a3b8);
+      box-shadow: none;
+      cursor: wait;
     }
 
     .response-box {
       display: none;
-      margin-top: 1rem;
-      padding: 1.25rem;
-      background: #1e293b;
+      margin-top: 1.5rem;
+      padding: 1.5rem;
+      background: #0f172a;
       color: #a7f3d0;
-      border-radius: 8px;
+      border-radius: 12px;
       overflow-x: auto;
+      box-shadow: inset 0 2px 4px rgba(0,0,0,0.2);
     }
 
     .response-box strong {
-      color: white;
+      color: #818cf8;
       display: block;
       margin-bottom: 0.5rem;
       font-size: 0.9rem;
       text-transform: uppercase;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.1em;
     }
 
     .response-box pre {
       margin: 0;
       font-family: monospace;
       white-space: pre-wrap;
-      font-size: 0.95rem;
+      font-size: 1rem;
+    }
+
+    #imageResultContainer {
+      display: none; 
+      margin-top: 2rem; 
+      text-align: center; 
+      padding: 1.5rem; 
+      background: var(--surface); 
+      border: 2px dashed #cbd5e1; 
+      border-radius: 16px;
+    }
+
+    #imageResultContainer img {
+      max-width: 100%; 
+      height: auto; 
+      border-radius: 12px; 
+      box-shadow: var(--shadow-lg);
+      transition: transform 0.3s ease;
+    }
+
+    #imageResultContainer img:hover {
+      transform: scale(1.02);
     }
 
     /* --- DOCS SECTION --- */
-    .docs {
-      background: var(--surface);
-      padding: 2rem;
-      border-radius: var(--radius);
-      box-shadow: var(--shadow);
-      border: 1px solid var(--border);
-    }
-
     .code-block {
-      background: #1e293b;
+      background: #0f172a;
       color: #f8fafc;
-      padding: 1.25rem;
-      border-radius: 8px;
+      padding: 1.5rem;
+      border-radius: 12px;
       font-family: monospace;
       overflow-x: auto;
       margin: 1rem 0 2rem 0;
       font-size: 1.05rem;
+      box-shadow: inset 0 2px 4px rgba(0,0,0,0.2);
     }
 
-    .highlight { color: #60a5fa; }
+    .highlight { color: #f472b6; font-weight: bold; }
     
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      margin-top: 1rem;
-    }
-    
-    th, td {
-      padding: 1rem;
-      text-align: left;
-      border-bottom: 1px solid var(--border);
-    }
-    
+    table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+    th, td { padding: 1.25rem 1rem; text-align: left; border-bottom: 1px solid var(--border); }
     th {
-      background: var(--bg);
-      font-weight: 600;
-      color: var(--text-muted);
+      background: #f8fafc;
+      font-weight: 700;
+      color: var(--primary);
       text-transform: uppercase;
       font-size: 0.85rem;
       letter-spacing: 0.05em;
     }
-
     td code {
-      background: var(--bg);
-      padding: 0.2rem 0.4rem;
-      border-radius: 4px;
+      background: #f1f5f9;
+      padding: 0.3rem 0.6rem;
+      border-radius: 6px;
       font-family: monospace;
       font-size: 0.9em;
-      color: var(--primary);
+      color: var(--secondary);
+      font-weight: 600;
     }
 
     @media (max-width: 600px) {
@@ -260,18 +309,18 @@
 
   <div class="container">
     <header>
-      <h1>⚡ Image Optimizer API</h1>
-      <p>On-the-fly resizing, formatting, and edge-caching.</p>
+      <h1>✨ Image Optimizer API</h1>
+      <p>On-the-fly resizing, formatting, AI background removal, and edge-caching.</p>
     </header>
 
     <main>
-      <section class="playground">
+      <section class="playground fade-in">
         <div class="playground-header">
-          <h2>🛠 URL Builder & Tester (Live Demo)</h2>
+          <h2>🛠 URL Builder & Tester</h2>
           <p style="color: var(--text-muted); font-size: 0.95rem;">Configure your parameters to instantly generate a GET URL or send a POST request.</p>
         </div>
         
-        <div class="form-group full-width" style="margin-bottom: 1.25rem;">
+        <div class="form-group full-width" style="margin-bottom: 1.5rem;">
           <label>Original Image URL</label>
           <input type="url" id="imgUrl" value="https://upload.wikimedia.org/wikipedia/commons/a/a3/Eq_it-na_pizza-margherita_sep2005_sml.jpg">
         </div>
@@ -306,6 +355,15 @@
             </select>
           </div>
 
+          <!-- NEW: AI Tools Dropdown -->
+          <div class="form-group">
+            <label style="color: var(--secondary);">AI Tools</label>
+            <select id="job" style="border-color: var(--secondary);">
+              <option value="">None</option>
+              <option value="remove-bg">🪄 Remove Background</option>
+            </select>
+          </div>
+
           <div class="form-group">
             <label>Storage Source</label>
             <select id="source">
@@ -322,27 +380,27 @@
         </div>
 
         <!-- POST Request Tester -->
-        <button id="submitPost" class="btn-post">🚀 Send POST Request</button>
+        <button id="submitPost" class="btn-post">🚀 Process Image</button>
         
         <div id="postResponseBox" class="response-box">
           <strong>Server Response:</strong>
           <pre id="postResponseText"></pre>
         </div>
 
-        <!-- Add this right below your postResponseBox -->
-        <div id="imageResultContainer" style="display: none; margin-top: 1.5rem; text-align: center; padding: 1.25rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px;">
-          <strong style="display: block; margin-bottom: 1rem; color: var(--text-main);">✨ Final Processed Image:</strong>
-          <img id="finalImage" src="" alt="Processed result" style="max-width: 100%; height: auto; border-radius: 8px; box-shadow: var(--shadow);">
+        <!-- Image Result Container -->
+        <div id="imageResultContainer">
+          <strong style="display: block; margin-bottom: 1rem; color: var(--primary); font-size: 1.2rem;">✨ Final Result:</strong>
+          <img id="finalImage" src="" alt="Processed result">
         </div>
       </section>
 
       <!-- DOCUMENTATION SECTION -->
-      <section class="docs">
+      <section class="docs fade-in" style="animation-delay: 0.2s;">
         <h2>📖 Integration Guide</h2>
         <p>Send a request to the API with your image URL and desired parameters. POST requests with a JSON body are recommended.</p>
         
         <div class="code-block">
-          GET /process?imgUrl=<span class="highlight">[YOUR_IMAGE_URL]</span>&width=400
+          GET /process?imgUrl=<span class="highlight">[YOUR_IMAGE_URL]</span>&width=400&job=remove-bg
         </div>
 
         <h2>Available Parameters</h2>
@@ -377,6 +435,11 @@
                 <td><code>avif</code></td>
               </tr>
               <tr>
+                <td><code>job</code></td>
+                <td>Trigger AI Tasks (e.g., <code>remove-bg</code>).</td>
+                <td><code>none</code></td>
+              </tr>
+              <tr>
                 <td><code>filter</code></td>
                 <td>Apply a visual effect (<code>grayscale</code>, <code>blur</code>).</td>
                 <td><code>none</code></td>
@@ -403,22 +466,22 @@
       const height = document.getElementById('height').value;
       const format = document.getElementById('format').value;
       const filter = document.getElementById('filter').value;
+      const job = document.getElementById('job').value;
       const source = document.getElementById('source').value;
 
       if (!imgUrl) return;
 
       const params = new URLSearchParams();
       
-      // Pass the URL safely via query parameter
       params.append('imgUrl', imgUrl);
       
       if (width) params.append('width', width);
       if (height) params.append('height', height);
       if (format) params.append('format', format);
       if (filter) params.append('filter', filter);
+      if (job) params.append('job', job);
       if (source) params.append('source', source);
 
-      // Generate the final clean URL
       const finalUrl = baseUrl + '?' + params.toString();
 
       const linkEl = document.getElementById('resultLink');
@@ -443,12 +506,15 @@
       const imageContainer = document.getElementById('imageResultContainer');
       const finalImage = document.getElementById('finalImage');
       
-      // Reset UI
+      // Reset UI & Add Processing Animation
       btn.textContent = '⏳ Queuing...';
+      btn.classList.add('processing');
+      
       responseBox.style.display = 'block';
+      responseBox.classList.add('fade-in');
       imageContainer.style.display = 'none';
       finalImage.src = '';
-      responseText.textContent = 'Sending request to queue...';
+      responseText.textContent = 'Sending request to server...';
 
       const payload = {
         imgUrl: document.getElementById('imgUrl').value,
@@ -456,11 +522,11 @@
         height: document.getElementById('height').value || undefined,
         format: document.getElementById('format').value || undefined,
         filter: document.getElementById('filter').value || undefined,
+        job: document.getElementById('job').value || undefined,
         source: document.getElementById('source').value || undefined
       };
 
       try {
-        // 1. Send the initial request to queue the job
         const response = await fetch('/process', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -473,53 +539,82 @@
           throw new Error(data.error || 'Failed to queue image');
         }
 
-        responseText.textContent = `✅ Job Queued! (ID: ${data.jobId})\nWaiting for background worker...`;
-        btn.textContent = '⚙️ Processing...';
+        // 🚀 CACHE HIT: INSTANT BYPASS
+        if (data.isCached) {
+          responseText.textContent = '⚡ Cache Hit! Image loaded instantly from memory.';
+          
+          if (data.url && data.url.startsWith('http')) {
+            finalImage.src = data.url;
+          } else {
+            const cleanParams = new URLSearchParams();
+            for (const key in payload) {
+              if (payload[key] !== undefined) {
+                cleanParams.append(key, payload[key]);
+              }
+            }
+            finalImage.src = '/process?' + cleanParams.toString();
+          }
 
-        // 2. Start the Polling Loop
-        // We will check the status URL every 2 seconds until it returns an image
+          imageContainer.style.display = 'block';
+          imageContainer.classList.add('fade-in');
+          btn.textContent = '🚀 Process Image';
+          btn.classList.remove('processing');
+          return; // Stop the function here!
+        }
+
+        // 🐢 CACHE MISS: JOB QUEUED (Start Polling)
+        responseText.textContent = `✅ Job Queued! (ID: ${data.jobId})\nWaiting for background worker...`;
+
         const pollInterval = setInterval(async () => {
           try {
             const statusRes = await fetch(data.statusUrl);
             const contentType = statusRes.headers.get('content-type');
 
-            // If the server returns JSON, it means it's still processing (or failed)
             if (contentType && contentType.includes('application/json')) {
               const statusData = await statusRes.json();
               
               if (statusData.status === 'failed') {
                 clearInterval(pollInterval);
                 responseText.textContent = `❌ Job Failed: ${statusData.details}`;
-                btn.textContent = '🚀 Send POST Request';
+                btn.textContent = '🚀 Process Image';
+                btn.classList.remove('processing');
               } else {
-                // Still waiting/active
                 responseText.textContent = `🔄 Status: ${statusData.status}...`;
               }
             } 
-            // If the server returns an image, the job is DONE!
             else if (contentType && contentType.startsWith('image/')) {
               clearInterval(pollInterval);
               
-              // Convert the raw image data into a blob URL the browser can display
               const imageBlob = await statusRes.blob();
               const objectUrl = URL.createObjectURL(imageBlob);
               
-              // Update UI
               responseText.textContent = '✅ Image successfully processed!';
               finalImage.src = objectUrl;
+              
               imageContainer.style.display = 'block';
-              btn.textContent = '🚀 Send POST Request';
+              imageContainer.classList.add('fade-in');
+              
+              btn.textContent = '🚀 Process Image';
+              btn.classList.remove('processing');
+            } else {
+              clearInterval(pollInterval);
+              const errorText = await statusRes.text();
+              responseText.textContent = `❌ Server returned an unexpected response.\n\n${errorText.substring(0, 200)}`;
+              btn.textContent = '🚀 Process Image';
+              btn.classList.remove('processing');
             }
           } catch (pollErr) {
             clearInterval(pollInterval);
             responseText.textContent = '❌ Error checking status: ' + pollErr.message;
-            btn.textContent = '🚀 Send POST Request';
+            btn.textContent = '🚀 Process Image';
+            btn.classList.remove('processing');
           }
-        }, 2000); // Check every 2000ms (2 seconds)
+        }, 2000); 
 
       } catch (error) {
         responseText.textContent = '❌ Network Error: ' + error.message;
-        btn.textContent = '🚀 Send POST Request';
+        btn.textContent = '🚀 Process Image';
+        btn.classList.remove('processing');
       }
     });
   </script>
