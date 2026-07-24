@@ -10,6 +10,9 @@ services:
 
   # 2. Your Node.js API Service
   app:
+    # --- REQUIRED FOR DOCKER COMPOSE PUSH ---
+    image: ghcr.io/YOUR_GITHUB_USERNAME/image-optimizer:latest
+    
     build: 
       context: .              
       dockerfile: Dockerfile  
@@ -29,15 +32,8 @@ services:
       - redis
     restart: unless-stopped
     
-    # --- ADD THIS TO ENABLE LIVE SYNC ---
     volumes:
-      # Maps your current local folder to the /app folder in the container
       - .:/app 
-      
-      # The "Trap": Protects the container's Linux-compiled node_modules 
-      # from being overwritten by your local host machine's node_modules
       - /app/node_modules 
 
-    # Override the default "npm start" to use Node's native watch mode
-    # (Change 'server.js' if your main file is named 'app.js' or 'index.js')
     command: node --watch server.js

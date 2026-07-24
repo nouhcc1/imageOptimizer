@@ -1,6 +1,5 @@
 name: Test and Build Docker Image
 
-# Run this workflow every time you push to the main branch
 on:
   push:
     branches: [ "main" ]
@@ -21,17 +20,16 @@ jobs:
           node-version: '20'
           cache: 'npm'
 
-      - name: Install all dependencies (including testing tools)
+      - name: Install dependencies
         run: npm ci
 
       - name: Run tests
         run: npm test
 
   build:
-    name: Build and Push Docker Image
+    name: Build and Push Docker Image via Compose
     needs: test 
     runs-on: ubuntu-latest
-    # Give the action permission to upload to your GitHub Packages
     permissions:
       contents: read
       packages: write 
@@ -50,10 +48,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          push: true
-          # This tags the image with your exact GitHub username and repo name
-          tags: ghcr.io/${{ github.repository_owner }}/image-optimizer:latest
+      - name: Build and push with Docker Compose
+        run: |
+          docker compose build
+          docker compose push
