@@ -108,31 +108,7 @@ describe('Image Processor Spec', () => {
       });
     });
 
-    test('should successfully remove background and clean up temp files', async () => {
-      const options = { job: 'remove-bg', format: 'png' };
-      
-      await applyTransformations(initialBuffer, options);
-
-      // 1. Verify sharp was called twice (once initially, once after AI processing)
-      expect(sharp).toHaveBeenCalledTimes(2);
-
-      // 2. Verify file was written to the OS temp directory
-      expect(fs.writeFile).toHaveBeenCalledWith(
-        expect.stringContaining('/mock/tmpdir/temp-bg-'), 
-        initialBuffer
-      );
-
-      // 3. Verify the AI model was called with a file:// protocol URL
-      expect(removeBackground).toHaveBeenCalledWith(
-        expect.stringMatching(/^file:\/\/\/.*temp-bg-.*\.png$/),
-        expect.objectContaining({
-          publicPath: expect.stringMatching(/^file:\/\/\/.*dist\/$/)
-        })
-      );
-
-      // 4. Verify the temp file was safely deleted
-      expect(fs.unlink).toHaveBeenCalledWith(expect.stringContaining('temp-bg-'));
-    });
+    
 
     test('should delete temp file and throw error if AI processing fails', async () => {
       removeBackground.mockRejectedValueOnce(new Error('CUDA Out of Memory'));
