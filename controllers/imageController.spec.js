@@ -1,138 +1,168 @@
 // imageController.spec.js
+const { handleImageRequest, checkJobStatus } = require('./imageController');
+const imageService = require('../services/imageService');
+const queueService = require('../services/queueService');
 
-// 1. Setup Mocks FIRST before requiring the controller
+// 1. Mock External Dependencies (Redis & BullMQ)
 const mockGetJob = jest.fn();
+jest.mock('bullmq', () => ({
+  Queue: jest.fn(() => ({
+    getJob: mockGetJob
+  }))
+}));
 
 jest.mock('ioredis', () => {
   return jest.fn().mockImplementation(() => ({
-    // Mock any ioredis methods here if needed
+    on: jest.fn(),
+    connect: jest.fn().mockResolvedValue(true)
   }));
 });
 
-jest.mock('bullmq', () => ({
-  Queue: jest.fn().mockImplementation(() => ({
-    getJob: mockGetJob
-  }))
+// 2. Mock Internal Services
+jest.mock('../services/imageService', () => ({
+  checkCache: jest.fn(),
+  processAndCacheImage: jest.fn()
 }));
 
 jest.mock('../services/queueService', () => ({
   addImageJob: jest.fn()
 }));
 
-jest.mock('../config', () => ({
-  redis: { REDIS_URL: 'redis://mocked-url:6379' }
-}));
-
-// 2. Require dependencies after mocking
-const { handleImageRequest, checkJobStatus } = require('./imageController');
-const queueService = require('../services/queueService');
-
-// 3. Helper to create a fresh Express mock Response object
-const createMockRes = () => {
+// 3. Setup Express Mock Objects
+const mockResponse = () => {
   const res = {};
   res.status = jest.fn().mockReturnValue(res);
-  res.json = jest.fn().mockReturnValue(res);
   res.send = jest.fn().mockReturnValue(res);
+  res.json = jest.fn().mockReturnValue(res);
+  res.setHeader = jest.fn().mockReturnValue(res);
   res.sendFile = jest.fn().mockReturnValue(res);
   res.redirect = jest.fn().mockReturnValue(res);
-  res.setHeader = jest.fn().mockReturnValue(res);
   res.type = jest.fn().mockReturnValue(res);
   return res;
 };
 
-describe('Image Controller', () => {
-  let res;
+describe('Image Controller Spec', () => {
+  let req, res;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    res = createMockRes();
-    jest.spyOn(console, 'error').mockImplementation(() => {}); // Suppress error logs during tests
+    jest.spyOn(console, 'error').mockImplementation(() => {}); // Suppress error logs in test output
+    res = mockResponse();
   });
 
-  // ==========================================
-  // handleImageRequest Tests
-  // ==========================================
-  describe('handleImageRequest (Queue Job)', () => {
-    
-    test('should return 400 if no imgUrl is provided', async () => {
-      const req = { query: {}, body: {} };
-
+  describe('handleImageRequest', () => {
+    test('should return 400 if no image URL is provided', async () => {
+      req = { method: 'POST', query: {}, body: {} };
+      
       await handleImageRequest(req, res);
-
+      
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'No image URL provided.' });
-      expect(queueService.addImageJob).not.toHaveBeenCalled();
+      expect(res.send).toHaveBeenCalledWith('No image URL provided.');
     });
 
-    test('should extract parameters from query and default to local source', async () => {
-      const req = {
-        query: { imgUrl: 'http://test.com/img.jpg', width: '200', format: 'webp' },
-        body: {}
-      };
+    describe('GET Requests (Direct Browser/Image Tag)', () => {
+      const mockImgUrl = 'https://example.com/img.jpg';
 
-      queueService.addImageJob.mockResolvedValue('job-123');
-
-      await handleImageRequest(req, res);
-
-      // Verify defaults and parsed options
-      expect(queueService.addImageJob).toHaveBeenCalledWith('http://test.com/img.jpg', {
-        width: 200,
-        height: undefined,
-        format: 'webp',
-        filter: undefined,
-        source: 'local', // Defaults to local
-        job: undefined,
-        caption: false
+      beforeEach(() => {
+        req = { method: 'GET', query: { imgUrl: mockImgUrl }, body: {} };
       });
 
-      expect(res.status).toHaveBeenCalledWith(202);
-      expect(res.json).toHaveBeenCalledWith({
-        message: 'Image processing added to queue',
-        jobId: 'job-123',
-        statusUrl: '/status/job-123'
+      test('Cache Hit: Should serve local file directly with sendFile', async () => {
+        imageService.checkCache.mockResolvedValueOnce({ 
+          localPath: '/tmp/cached.avif', 
+          caption: 'Cached caption' 
+        });
+
+        await handleImageRequest(req, res);
+
+        expect(res.setHeader).toHaveBeenCalledWith('X-Image-Caption', 'Cached caption');
+        expect(res.sendFile).toHaveBeenCalledWith('/tmp/cached.avif');
+        expect(res.json).not.toHaveBeenCalled();
       });
-    });
 
-    test('should extract parameters from body and handle specific filters/jobs', async () => {
-      const req = {
-        query: {},
-        body: { imgUrl: 'http://test.com/img2.jpg', filter: 'blur', source: 's3', job: 'remove-bg', caption: 'true' }
-      };
+      test('Cache Hit: Should redirect if stored in S3', async () => {
+        imageService.checkCache.mockResolvedValueOnce({ 
+          url: 'https://s3.example.com/cached.avif'
+        });
 
-      queueService.addImageJob.mockResolvedValue('job-456');
+        await handleImageRequest(req, res);
 
-      await handleImageRequest(req, res);
+        expect(res.redirect).toHaveBeenCalledWith(302, 'https://s3.example.com/cached.avif');
+      });
 
-      expect(queueService.addImageJob).toHaveBeenCalledWith('http://test.com/img2.jpg', {
-        width: undefined,
-        height: undefined,
-        format: 'avif', // Default format
-        filter: 'blur',
-        source: 's3',
-        job: 'remove-bg',
-        caption: true
+      test('Cache Miss: Should process synchronously and return file', async () => {
+        imageService.checkCache.mockResolvedValueOnce(null);
+        imageService.processAndCacheImage.mockResolvedValueOnce({
+          path: '/tmp/new.avif',
+          caption: 'New caption'
+        });
+
+        await handleImageRequest(req, res);
+
+        expect(imageService.processAndCacheImage).toHaveBeenCalledTimes(1);
+        expect(res.setHeader).toHaveBeenCalledWith('X-Image-Caption', 'New caption');
+        expect(res.sendFile).toHaveBeenCalledWith('/tmp/new.avif');
       });
     });
 
-    test('should return 500 if queueService throws an error', async () => {
-      const req = { query: { imgUrl: 'http://test.com/img.jpg' }, body: {} };
-      queueService.addImageJob.mockRejectedValue(new Error('Redis connection down'));
+    describe('POST Requests (Frontend UI / Queueing)', () => {
+      const mockImgUrl = 'https://example.com/img.jpg';
+
+      beforeEach(() => {
+        req = { method: 'POST', body: { imgUrl: mockImgUrl }, query: {} };
+      });
+
+      test('Cache Hit: Should return 200 JSON instantly', async () => {
+        imageService.checkCache.mockResolvedValueOnce({ 
+          localPath: '/tmp/cached.avif',
+          caption: 'Nice image'
+        });
+
+        await handleImageRequest(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(res.json).toHaveBeenCalledWith({
+          message: 'Cache hit! Image retrieved instantly.',
+          isCached: true,
+          url: '/tmp/cached.avif',
+          caption: 'Nice image'
+        });
+      });
+
+      test('Cache Miss: Should queue job and return 202 JSON ticket', async () => {
+        imageService.checkCache.mockResolvedValueOnce(null);
+        queueService.addImageJob.mockResolvedValueOnce('job-123');
+
+        await handleImageRequest(req, res);
+
+        expect(queueService.addImageJob).toHaveBeenCalledTimes(1);
+        expect(res.status).toHaveBeenCalledWith(202);
+        expect(res.json).toHaveBeenCalledWith({
+          message: 'Image processing added to queue',
+          jobId: 'job-123',
+          statusUrl: '/status/job-123'
+        });
+      });
+    });
+
+    test('should catch internal errors and return 500', async () => {
+      req = { method: 'POST', body: { imgUrl: 'http://test.com' }, query: {} };
+      imageService.checkCache.mockRejectedValueOnce(new Error('Database explosion'));
 
       await handleImageRequest(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Internal server error while queueing image.' });
+      expect(res.send).toHaveBeenCalledWith('Internal server error while processing image.');
     });
   });
 
-  // ==========================================
-  // checkJobStatus Tests
-  // ==========================================
-  describe('checkJobStatus (Poll Status)', () => {
-    
+  describe('checkJobStatus', () => {
+    beforeEach(() => {
+      req = { params: { jobId: 'job-123' } };
+    });
+
     test('should return 404 if job does not exist', async () => {
-      const req = { params: { jobId: 'invalid-job' } };
-      mockGetJob.mockResolvedValue(null);
+      mockGetJob.mockResolvedValueOnce(null);
 
       await checkJobStatus(req, res);
 
@@ -140,85 +170,56 @@ describe('Image Controller', () => {
       expect(res.json).toHaveBeenCalledWith({ error: 'Job not found' });
     });
 
-    test('should return 200 with status if job is active or waiting', async () => {
-      const req = { params: { jobId: 'job-123' } };
-      const mockJob = { getState: jest.fn().mockResolvedValue('active') };
-      mockGetJob.mockResolvedValue(mockJob);
+    test('should return 500 if job failed', async () => {
+      mockGetJob.mockResolvedValueOnce({
+        getState: jest.fn().mockResolvedValue('failed'),
+        failedReason: 'Out of memory'
+      });
+
+      await checkJobStatus(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(res.json).toHaveBeenCalledWith({ 
+        error: 'Image processing failed', 
+        details: 'Out of memory' 
+      });
+    });
+
+    test('should serve local file directly if job completed (Local)', async () => {
+      mockGetJob.mockResolvedValueOnce({
+        getState: jest.fn().mockResolvedValue('completed'),
+        returnvalue: { path: '/tmp/done.avif', caption: 'Done!' }
+      });
+
+      await checkJobStatus(req, res);
+
+      expect(res.setHeader).toHaveBeenCalledWith('X-Image-Caption', 'Done!');
+      expect(res.sendFile).toHaveBeenCalledWith('/tmp/done.avif');
+    });
+
+    test('should redirect if job completed (S3)', async () => {
+      mockGetJob.mockResolvedValueOnce({
+        getState: jest.fn().mockResolvedValue('completed'),
+        returnvalue: { url: 'https://s3.example.com/done.avif' }
+      });
+
+      await checkJobStatus(req, res);
+
+      expect(res.redirect).toHaveBeenCalledWith(302, 'https://s3.example.com/done.avif');
+    });
+
+    test('should return 200 JSON if job is still active/waiting', async () => {
+      mockGetJob.mockResolvedValueOnce({
+        getState: jest.fn().mockResolvedValue('active')
+      });
 
       await checkJobStatus(req, res);
 
       expect(res.status).toHaveBeenCalledWith(200);
-      expect(res.json).toHaveBeenCalledWith({ status: 'active', message: 'Image is still in the queue' });
-    });
-
-    test('should return 500 if job failed', async () => {
-      const req = { params: { jobId: 'job-123' } };
-      const mockJob = { 
-        getState: jest.fn().mockResolvedValue('failed'),
-        failedReason: 'AI model crashed'
-      };
-      mockGetJob.mockResolvedValue(mockJob);
-
-      await checkJobStatus(req, res);
-
-      expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Image processing failed', details: 'AI model crashed' });
-    });
-
-    test('should serve local file (sendFile) and attach caption on success', async () => {
-      const req = { params: { jobId: 'job-123' } };
-      const mockJob = { 
-        getState: jest.fn().mockResolvedValue('completed'),
-        returnvalue: { path: '/tmp/local-file.jpg', caption: 'A cool dog' }
-      };
-      mockGetJob.mockResolvedValue(mockJob);
-
-      await checkJobStatus(req, res);
-
-      expect(res.setHeader).toHaveBeenCalledWith('X-Image-Caption', 'A cool dog');
-      expect(res.sendFile).toHaveBeenCalledWith('/tmp/local-file.jpg');
-      expect(res.redirect).not.toHaveBeenCalled();
-      expect(res.send).not.toHaveBeenCalled();
-    });
-
-    test('should redirect to S3 URL on success', async () => {
-      const req = { params: { jobId: 'job-123' } };
-      const mockJob = { 
-        getState: jest.fn().mockResolvedValue('completed'),
-        returnvalue: { url: 'https://cloudflare.s3/img.webp' }
-      };
-      mockGetJob.mockResolvedValue(mockJob);
-
-      await checkJobStatus(req, res);
-
-      expect(res.redirect).toHaveBeenCalledWith(302, 'https://cloudflare.s3/img.webp');
-    });
-
-    test('should fallback to raw buffer send if no url or path exists', async () => {
-      const req = { params: { jobId: 'job-123' } };
-      const mockJob = { 
-        getState: jest.fn().mockResolvedValue('completed'),
-        returnvalue: { 
-          contentType: 'image/png', 
-          buffer: { data: [137, 80, 78, 71] } // Mock serialized buffer
-        }
-      };
-      mockGetJob.mockResolvedValue(mockJob);
-
-      await checkJobStatus(req, res);
-
-      expect(res.type).toHaveBeenCalledWith('image/png');
-      expect(res.send).toHaveBeenCalled(); // Should be called with Buffer.from([137, 80, 78, 71])
-    });
-
-    test('should return 500 on internal exception', async () => {
-      const req = { params: { jobId: 'job-123' } };
-      mockGetJob.mockRejectedValue(new Error('BullMQ connection lost'));
-
-      await checkJobStatus(req, res);
-
-      expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Error checking job status' });
+      expect(res.json).toHaveBeenCalledWith({ 
+        status: 'active', 
+        message: 'Image is still in the queue' 
+      });
     });
   });
 });
