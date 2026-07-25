@@ -1,4 +1,4 @@
-require('dotenv').config(); // Loads the variables from the .env file
+require('dotenv').config({ override: true }); // Loads the variables from the .env file
 
 const config = {
   cloudflare: {
