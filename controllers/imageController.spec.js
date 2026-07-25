@@ -1,22 +1,8 @@
 // imageController.spec.js
-const { handleImageRequest, checkJobStatus } = require('./imageController');
-const imageService = require('../services/imageService');
-const queueService = require('../services/queueService');
 
-// 1. Mock External Dependencies (Redis & BullMQ)
-const mockGetJob = jest.fn();
-jest.mock('bullmq', () => ({
-  Queue: jest.fn(() => ({
-    getJob: mockGetJob
-  }))
-}));
-
-jest.mock('ioredis', () => {
-  return jest.fn().mockImplementation(() => ({
-    on: jest.fn(),
-    connect: jest.fn().mockResolvedValue(true)
-  }));
-});
+// 1. Tell Jest to auto-mock these packages immediately
+jest.mock('bullmq');
+jest.mock('ioredis');
 
 // 2. Mock Internal Services
 jest.mock('../services/imageService', () => ({
@@ -28,7 +14,20 @@ jest.mock('../services/queueService', () => ({
   addImageJob: jest.fn()
 }));
 
-// 3. Setup Express Mock Objects
+const imageService = require('../services/imageService');
+const queueService = require('../services/queueService');
+const { Queue } = require('bullmq');
+
+// 3. 🚀 THE FIX: Setup the BullMQ Queue mock BEFORE requiring the controller
+const mockGetJob = jest.fn();
+Queue.mockImplementation(() => ({
+  getJob: mockGetJob
+}));
+
+// 4. NOW require the controller (it will safely use the mock we just built)
+const { handleImageRequest, checkJobStatus } = require('./imageController');
+
+// Setup Express Mock Objects
 const mockResponse = () => {
   const res = {};
   res.status = jest.fn().mockReturnValue(res);
